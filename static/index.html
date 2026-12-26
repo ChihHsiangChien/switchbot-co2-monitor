@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SwitchBot CO₂ 溫濕度監測儀表板</title>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
   <style>
     :root {
       --bg: #0f172a;
@@ -162,6 +164,9 @@
       <button data-view="breakdown">空氣品質佔比</button>
     </div>
     <div class="date-range">
+      <button id="pan-prev" title="往前移動一個時間區間">◀ 上一段</button>
+      <button id="pan-next" title="往後移動一個時間區間">下一段 ▶</button>
+      <button id="reset-zoom" title="重設圖表縮放">重設縮放</button>
       <input type="date" id="start-date" title="開始日期" />
       <span style="color: var(--muted); font-size: 0.85rem;">～</span>
       <input type="date" id="end-date" title="結束日期" />
@@ -239,13 +244,27 @@
 
   <script>
     let currentHours = 24;
+    let windowOffsetHours = 0;
     let customStart = null;
     let customEnd = null;
     let currentView = "trend";
     let showBand = true;
     let cachedReadings = [];
     let cachedSummary = null;
+    let isSyncingZoom = false;
     const charts = {};
+
+    function syncTrendZoom(sourceChart) {
+      if (isSyncingZoom) return;
+      isSyncingZoom = true;
+      const { min, max } = sourceChart.scales.x;
+      [charts.co2, charts.temp, charts.hum].forEach((c) => {
+        if (c && c !== sourceChart) {
+          c.zoomScale("x", { min, max }, "none");
+        }
+      });
+      isSyncingZoom = false;
+    }
 
     function formatLabel(isoStr) {
       const d = new Date(isoStr);
@@ -301,6 +320,19 @@
             legend: { display: false },
             tooltip: {
               filter: (item) => item.datasetIndex === 2 || showBand
+            },
+            zoom: {
+              pan: {
+                enabled: true,
+                mode: "x",
+                onPanComplete: ({ chart }) => syncTrendZoom(chart)
+              },
+              zoom: {
+                wheel: { enabled: true },
+                pinch: { enabled: true },
+                mode: "x",
+                onZoomComplete: ({ chart }) => syncTrendZoom(chart)
+              }
             }
           },
           scales: {
@@ -422,13 +454,18 @@
         if (customStart || customEnd) {
           if (customStart) qs.set("start", customStart);
           if (customEnd) qs.set("end", customEnd);
+        } else if (currentHours > 0 && windowOffsetHours > 0) {
+          const endMs = Date.now() - windowOffsetHours * 3600 * 1000;
+          const startMs = endMs - currentHours * 3600 * 1000;
+          qs.set("start", new Date(startMs).toISOString());
+          qs.set("end", new Date(endMs).toISOString());
         } else {
           qs.set("hours", String(currentHours));
         }
 
         const [latestRes, seriesRes, summaryRes] = await Promise.all([
           fetch("/api/latest"),
-          fetch(`/api/readings?${qs.toString()}&max_points=300`),
+          fetch(`/api/readings?${qs.toString()}&max_points=1000`),
           fetch(`/api/summary?${qs.toString()}`)
         ]);
         const { latest } = await latestRes.json();
@@ -467,9 +504,33 @@
       document.querySelectorAll("#range-buttons button").forEach(b => b.classList.remove("active"));
       e.target.classList.add("active");
       currentHours = Number(e.target.dataset.hours);
+      windowOffsetHours = 0;
       customStart = null;
       customEnd = null;
+      [charts.co2, charts.temp, charts.hum].forEach(c => c && c.resetZoom("none"));
       refreshData();
+    });
+
+    document.getElementById("pan-prev").addEventListener("click", () => {
+      if (currentHours <= 0) return;
+      customStart = null;
+      customEnd = null;
+      windowOffsetHours += currentHours;
+      [charts.co2, charts.temp, charts.hum].forEach(c => c && c.resetZoom("none"));
+      refreshData();
+    });
+
+    document.getElementById("pan-next").addEventListener("click", () => {
+      if (currentHours <= 0 || windowOffsetHours <= 0) return;
+      customStart = null;
+      customEnd = null;
+      windowOffsetHours = Math.max(0, windowOffsetHours - currentHours);
+      [charts.co2, charts.temp, charts.hum].forEach(c => c && c && c.resetZoom("none"));
+      refreshData();
+    });
+
+    document.getElementById("reset-zoom").addEventListener("click", () => {
+      [charts.co2, charts.temp, charts.hum].forEach(c => c && c.resetZoom());
     });
 
     document.getElementById("apply-custom-range").addEventListener("click", () => {
@@ -477,8 +538,10 @@
       const e = document.getElementById("end-date").value;
       if (!s && !e) return;
       document.querySelectorAll("#range-buttons button").forEach(b => b.classList.remove("active"));
+      windowOffsetHours = 0;
       customStart = s || null;
       customEnd = e || null;
+      [charts.co2, charts.temp, charts.hum].forEach(c => c && c.resetZoom("none"));
       refreshData();
     });
 
