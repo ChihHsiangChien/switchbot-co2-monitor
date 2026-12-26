@@ -244,6 +244,7 @@
 
   <script>
     let currentHours = 24;
+    let bufferHours = 168;
     let windowOffsetHours = 0;
     let customStart = null;
     let customEnd = null;
@@ -253,6 +254,28 @@
     let cachedSummary = null;
     let isSyncingZoom = false;
     const charts = {};
+
+    function getBufferHours(viewHours) {
+      if (viewHours === 0 || viewHours >= 168) return 0; // load full history for 7d, 30d, All
+      if (viewHours === 24) return 168; // 7d buffer for 24h view
+      return 48; // 48h buffer for 1h / 6h view
+    }
+
+    function applyInitialViewport(chart) {
+      if (!chart || !cachedReadings.length) return;
+      if (customStart || customEnd || currentHours === 0) {
+        chart.resetZoom("none");
+        return;
+      }
+      const endEpoch = cachedReadings[cachedReadings.length - 1].ts_epoch;
+      const startEpoch = endEpoch - currentHours * 3600;
+      let startIdx = cachedReadings.findIndex((r) => r.ts_epoch >= startEpoch);
+      if (startIdx < 0) startIdx = 0;
+      const endIdx = cachedReadings.length - 1;
+      if (startIdx < endIdx) {
+        chart.zoomScale("x", { min: startIdx, max: endIdx }, "none");
+      }
+    }
 
     function syncTrendZoom(sourceChart) {
       if (isSyncingZoom) return;
@@ -322,9 +345,13 @@
               filter: (item) => item.datasetIndex === 2 || showBand
             },
             zoom: {
+              limits: {
+                x: { min: "original", max: "original" }
+              },
               pan: {
                 enabled: true,
                 mode: "x",
+                threshold: 5,
                 onPanComplete: ({ chart }) => syncTrendZoom(chart)
               },
               zoom: {
@@ -421,6 +448,10 @@
       updateOne(charts.co2, "co2_ppm", "co2_min", "co2_max");
       updateOne(charts.temp, "temperature_c", "temperature_min", "temperature_max");
       updateOne(charts.hum, "humidity_pct", "humidity_min", "humidity_max");
+
+      applyInitialViewport(charts.co2);
+      applyInitialViewport(charts.temp);
+      applyInitialViewport(charts.hum);
     }
 
     function renderHourly() {
@@ -450,23 +481,28 @@
 
     async function refreshData() {
       try {
-        const qs = new URLSearchParams();
+        const seriesQs = new URLSearchParams();
+        const summaryQs = new URLSearchParams();
         if (customStart || customEnd) {
-          if (customStart) qs.set("start", customStart);
-          if (customEnd) qs.set("end", customEnd);
+          if (customStart) { seriesQs.set("start", customStart); summaryQs.set("start", customStart); }
+          if (customEnd) { seriesQs.set("end", customEnd); summaryQs.set("end", customEnd); }
         } else if (currentHours > 0 && windowOffsetHours > 0) {
           const endMs = Date.now() - windowOffsetHours * 3600 * 1000;
           const startMs = endMs - currentHours * 3600 * 1000;
-          qs.set("start", new Date(startMs).toISOString());
-          qs.set("end", new Date(endMs).toISOString());
+          seriesQs.set("start", new Date(startMs).toISOString());
+          seriesQs.set("end", new Date(endMs).toISOString());
+          summaryQs.set("start", new Date(startMs).toISOString());
+          summaryQs.set("end", new Date(endMs).toISOString());
         } else {
-          qs.set("hours", String(currentHours));
+          bufferHours = getBufferHours(currentHours);
+          seriesQs.set("hours", String(bufferHours));
+          summaryQs.set("hours", String(currentHours));
         }
 
         const [latestRes, seriesRes, summaryRes] = await Promise.all([
           fetch("/api/latest"),
-          fetch(`/api/readings?${qs.toString()}&max_points=1000`),
-          fetch(`/api/summary?${qs.toString()}`)
+          fetch(`/api/readings?${seriesQs.toString()}&max_points=1500`),
+          fetch(`/api/summary?${summaryQs.toString()}`)
         ]);
         const { latest } = await latestRes.json();
         const { readings } = await seriesRes.json();
@@ -530,7 +566,9 @@
     });
 
     document.getElementById("reset-zoom").addEventListener("click", () => {
-      [charts.co2, charts.temp, charts.hum].forEach(c => c && c.resetZoom());
+      applyInitialViewport(charts.co2);
+      applyInitialViewport(charts.temp);
+      applyInitialViewport(charts.hum);
     });
 
     document.getElementById("apply-custom-range").addEventListener("click", () => {
