@@ -69,6 +69,21 @@
       border: 1px solid var(--border);
       border-radius: 8px;
     }
+    input[type="date"] {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 5px 8px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      color-scheme: dark;
+    }
+    .date-range {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
     .cards {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -146,10 +161,16 @@
       <button data-view="hourly">24 小時作息分佈</button>
       <button data-view="breakdown">空氣品質佔比</button>
     </div>
-    <label class="toggle" id="band-toggle-wrap">
-      <input type="checkbox" id="toggle-band" checked />
-      顯示極值範圍 (Min–Max)
-    </label>
+    <div class="date-range">
+      <input type="date" id="start-date" title="開始日期" />
+      <span style="color: var(--muted); font-size: 0.85rem;">～</span>
+      <input type="date" id="end-date" title="結束日期" />
+      <button id="apply-custom-range">查詢區間</button>
+      <label class="toggle" id="band-toggle-wrap">
+        <input type="checkbox" id="toggle-band" checked />
+        顯示極值範圍 (Min–Max)
+      </label>
+    </div>
   </div>
 
   <section class="cards">
@@ -218,6 +239,8 @@
 
   <script>
     let currentHours = 24;
+    let customStart = null;
+    let customEnd = null;
     let currentView = "trend";
     let showBand = true;
     let cachedReadings = [];
@@ -226,7 +249,7 @@
 
     function formatLabel(isoStr) {
       const d = new Date(isoStr);
-      if (currentHours > 24 || currentHours === 0) {
+      if (customStart || customEnd || currentHours > 24 || currentHours === 0) {
         return d.toLocaleString("zh-TW", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
       }
       return d.toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -395,10 +418,18 @@
 
     async function refreshData() {
       try {
+        const qs = new URLSearchParams();
+        if (customStart || customEnd) {
+          if (customStart) qs.set("start", customStart);
+          if (customEnd) qs.set("end", customEnd);
+        } else {
+          qs.set("hours", String(currentHours));
+        }
+
         const [latestRes, seriesRes, summaryRes] = await Promise.all([
           fetch("/api/latest"),
-          fetch(`/api/readings?hours=${currentHours}&max_points=300`),
-          fetch(`/api/summary?hours=${currentHours}`)
+          fetch(`/api/readings?${qs.toString()}&max_points=300`),
+          fetch(`/api/summary?${qs.toString()}`)
         ]);
         const { latest } = await latestRes.json();
         const { readings } = await seriesRes.json();
@@ -436,6 +467,18 @@
       document.querySelectorAll("#range-buttons button").forEach(b => b.classList.remove("active"));
       e.target.classList.add("active");
       currentHours = Number(e.target.dataset.hours);
+      customStart = null;
+      customEnd = null;
+      refreshData();
+    });
+
+    document.getElementById("apply-custom-range").addEventListener("click", () => {
+      const s = document.getElementById("start-date").value;
+      const e = document.getElementById("end-date").value;
+      if (!s && !e) return;
+      document.querySelectorAll("#range-buttons button").forEach(b => b.classList.remove("active"));
+      customStart = s || null;
+      customEnd = e || null;
       refreshData();
     });
 

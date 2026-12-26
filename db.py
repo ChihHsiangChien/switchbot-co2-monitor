@@ -63,22 +63,41 @@ def insert_readings(rows: list[dict[str, Any]], db_path: Path = DEFAULT_DB_PATH)
     return len(rows)
 
 
+def _build_time_filter(
+    hours: float | None = 24.0,
+    start_epoch: int | None = None,
+    end_epoch: int | None = None,
+) -> tuple[str, tuple[Any, ...]]:
+    """Build SQL WHERE clause and parameters for either a custom epoch range or lookback hours."""
+    if start_epoch is not None or end_epoch is not None:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if start_epoch is not None:
+            clauses.append("ts_epoch >= ?")
+            params.append(start_epoch)
+        if end_epoch is not None:
+            clauses.append("ts_epoch <= ?")
+            params.append(end_epoch)
+        return f"WHERE {' AND '.join(clauses)}", tuple(params)
+
+    if hours is not None and hours > 0:
+        since_epoch = int((datetime.now().astimezone() - timedelta(hours=hours)).timestamp())
+        return "WHERE ts_epoch >= ?", (since_epoch,)
+
+    return "", ()
+
+
 def query_readings(
     hours: float | None = 24.0,
     max_points: int = 300,
+    start_epoch: int | None = None,
+    end_epoch: int | None = None,
     db_path: Path = DEFAULT_DB_PATH,
 ) -> list[dict[str, Any]]:
-    """Query readings from the last `hours` hours (or all if hours is None), downsampling if needed."""
+    """Query readings for a lookback window or custom epoch range, downsampling if needed."""
     init_db(db_path)
+    where_clause, params = _build_time_filter(hours=hours, start_epoch=start_epoch, end_epoch=end_epoch)
     with get_connection(db_path) as conn:
-        if hours is not None and hours > 0:
-            since_epoch = int((datetime.now().astimezone() - timedelta(hours=hours)).timestamp())
-            where_clause = "WHERE ts_epoch >= ?"
-            params: tuple[Any, ...] = (since_epoch,)
-        else:
-            where_clause = ""
-            params = ()
-
         total, min_ts, max_ts = conn.execute(
             f"SELECT COUNT(*), MIN(ts_epoch), MAX(ts_epoch) FROM readings {where_clause}",
             params,
@@ -130,17 +149,16 @@ def query_readings(
         return [dict(row) for row in cur.fetchall()]
 
 
-def query_summary(hours: float | None = 24.0, db_path: Path = DEFAULT_DB_PATH) -> dict[str, Any]:
+def query_summary(
+    hours: float | None = 24.0,
+    start_epoch: int | None = None,
+    end_epoch: int | None = None,
+    db_path: Path = DEFAULT_DB_PATH,
+) -> dict[str, Any]:
     """Compute overall min/avg/max, CO2 quality distribution, and 24-hour averages."""
     init_db(db_path)
+    where_clause, params = _build_time_filter(hours=hours, start_epoch=start_epoch, end_epoch=end_epoch)
     with get_connection(db_path) as conn:
-        if hours is not None and hours > 0:
-            since_epoch = int((datetime.now().astimezone() - timedelta(hours=hours)).timestamp())
-            where_clause = "WHERE ts_epoch >= ?"
-            params: tuple[Any, ...] = (since_epoch,)
-        else:
-            where_clause = ""
-            params = ()
 
         summary_row = conn.execute(
             f"""
