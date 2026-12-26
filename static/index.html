@@ -376,16 +376,19 @@
 
     function applyInitialViewport(chart) {
       if (!chart || !cachedReadings.length) return;
-      if (customStart || customEnd || currentHours === 0) {
-        chart.resetZoom("none");
-        return;
-      }
       const firstMs = cachedReadings[0].ts_epoch * 1000;
       const endMs = cachedReadings[cachedReadings.length - 1].ts_epoch * 1000;
-      const startMs = Math.max(firstMs, endMs - currentHours * 3600 * 1000);
-      if (startMs < endMs) {
-        chart.zoomScale("x", { min: startMs, max: endMs }, "none");
+      chart.options.plugins.zoom.limits.x.min = firstMs;
+      chart.options.plugins.zoom.limits.x.max = endMs;
+
+      if (customStart || customEnd || currentHours === 0) {
+        delete chart.options.scales.x.min;
+        delete chart.options.scales.x.max;
+      } else {
+        chart.options.scales.x.min = Math.max(firstMs, endMs - currentHours * 3600 * 1000);
+        chart.options.scales.x.max = endMs;
       }
+      chart.update("none");
     }
 
     function syncTrendZoom(sourceChart) {
@@ -429,9 +432,12 @@
         cachedReadings = older.concat(cachedReadings);
         updateTrendDatasets();
 
+        const newFirstMs = cachedReadings[0].ts_epoch * 1000;
         isSyncingZoom = true;
         [charts.co2, charts.temp, charts.hum].forEach((c) => {
-          if (c) c.zoomScale("x", { min: currentMinMs, max: currentMaxMs }, "none");
+          if (!c) return;
+          c.options.plugins.zoom.limits.x.min = newFirstMs;
+          c.zoomScale("x", { min: currentMinMs, max: currentMaxMs }, "none");
         });
         isSyncingZoom = false;
       } catch (err) {
@@ -556,7 +562,7 @@
             },
             zoom: {
               limits: {
-                x: { min: "original", max: "original" }
+                x: { min: undefined, max: undefined }
               },
               pan: {
                 enabled: true,
