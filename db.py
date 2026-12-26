@@ -1,0 +1,138 @@
+"""SQLite storage helpers for SwitchBot Meter Pro CO2 readings."""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+DEFAULT_DB_PATH = Path(__file__).resolve().parent / "data" / "co2_readings.db"
+
+
+def get_connection(db_path: Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
+    """Open a SQLite connection with WAL mode and Row factory."""
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path, timeout=10.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL;")
+    return conn
+
+
+def init_db(db_path: Path = DEFAULT_DB_PATH) -> None:
+    """Create the readings table and timestamp index if they do not exist."""
+    with get_connection(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS readings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT NOT NULL,
+                ts_epoch INTEGER NOT NULL,
+                mac TEXT NOT NULL,
+                model TEXT NOT NULL,
+                temperature_c REAL,
+                humidity_pct INTEGER,
+                co2_ppm INTEGER,
+                battery_pct INTEGER
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_readings_ts_epoch ON readings (ts_epoch DESC);"
+        )
+
+
+def insert_readings(rows: list[dict[str, Any]], db_path: Path = DEFAULT_DB_PATH) -> int:
+    """Insert a batch of sensor readings into SQLite."""
+    if not rows:
+        return 0
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        conn.executemany(
+            """
+            INSERT INTO readings (
+                timestamp, ts_epoch, mac, model,
+                temperature_c, humidity_pct, co2_ppm, battery_pct
+            ) VALUES (
+                :timestamp, :ts_epoch, :mac, :model,
+                :temperature_c, :humidity_pct, :co2_ppm, :battery_pct
+            )
+            """,
+            rows,
+        )
+    return len(rows)
+
+
+def query_readings(
+    hours: float | None = 24.0,
+    max_points: int = 1000,
+    db_path: Path = DEFAULT_DB_PATH,
+) -> list[dict[str, Any]]:
+    """Query readings from the last `hours` hours (or all if hours is None), downsampling if needed."""
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        if hours is not None and hours > 0:
+            since_epoch = int((datetime.now().astimezone() - timedelta(hours=hours)).timestamp())
+            where_clause = "WHERE ts_epoch >= ?"
+            params: tuple[Any, ...] = (since_epoch,)
+        else:
+            where_clause = ""
+            params = ()
+
+        total, min_ts, max_ts = conn.execute(
+            f"SELECT COUNT(*), MIN(ts_epoch), MAX(ts_epoch) FROM readings {where_clause}",
+            params,
+        ).fetchone()
+
+        if not total:
+            return []
+
+        if max_points > 0 and total > max_points and max_ts > min_ts:
+            bucket_sec = max(60, (max_ts - min_ts) // max_points)
+            cur = conn.execute(
+                f"""
+                SELECT
+                    MAX(timestamp) AS timestamp,
+                    CAST(AVG(ts_epoch) AS INTEGER) AS ts_epoch,
+                    MAX(mac) AS mac,
+                    MAX(model) AS model,
+                    ROUND(AVG(temperature_c), 1) AS temperature_c,
+                    CAST(ROUND(AVG(humidity_pct)) AS INTEGER) AS humidity_pct,
+                    CAST(ROUND(AVG(co2_ppm)) AS INTEGER) AS co2_ppm,
+                    CAST(ROUND(AVG(battery_pct)) AS INTEGER) AS battery_pct
+                FROM readings
+                {where_clause}
+                GROUP BY ts_epoch / ?
+                ORDER BY ts_epoch ASC
+                """,
+                (*params, bucket_sec),
+            )
+        else:
+            cur = conn.execute(
+                f"""
+                SELECT timestamp, ts_epoch, mac, model,
+                       temperature_c, humidity_pct, co2_ppm, battery_pct
+                FROM readings
+                {where_clause}
+                ORDER BY ts_epoch ASC
+                """,
+                params,
+            )
+        return [dict(row) for row in cur.fetchall()]
+
+
+def get_latest_reading(db_path: Path = DEFAULT_DB_PATH) -> dict[str, Any] | None:
+    """Return the most recent reading, or None if the database is empty."""
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        cur = conn.execute(
+            """
+            SELECT timestamp, ts_epoch, mac, model,
+                   temperature_c, humidity_pct, co2_ppm, battery_pct
+            FROM readings
+            ORDER BY ts_epoch DESC
+            LIMIT 1
+            """
+        )
+        row = cur.fetchone()
+        return dict(row) if row else None

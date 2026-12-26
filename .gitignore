@@ -1,0 +1,17 @@
+# Python & virtual environments
+.venv/
+__pycache__/
+*.py[cod]
+
+# Local sensor data & exports (private)
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+*.csv
+
+# Logs & environment secrets
+*.log
+.env
+.env.*

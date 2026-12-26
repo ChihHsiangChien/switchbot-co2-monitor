@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SwitchBot CO₂ 溫濕度監測儀表板</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --good: #22c55e;
+      --warn: #f59e0b;
+      --bad: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 20px;
+      max-width: 1100px;
+      margin: 0 auto;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    h1 { font-size: 1.4rem; font-weight: 600; }
+    .meta { color: var(--muted); font-size: 0.85rem; margin-top: 4px; }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; }
+    button {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.85rem;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    button:hover { border-color: var(--accent); }
+    button.active { background: var(--accent); color: #0f172a; border-color: var(--accent); font-weight: 600; }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .card-label { color: var(--muted); font-size: 0.85rem; margin-bottom: 6px; }
+    .card-value { font-size: 1.9rem; font-weight: 700; display: flex; align-items: baseline; gap: 6px; }
+    .card-unit { font-size: 0.95rem; color: var(--muted); font-weight: 400; }
+    .badge {
+      display: inline-block;
+      font-size: 0.75rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      margin-top: 8px;
+      font-weight: 600;
+    }
+    .badge.good { background: rgba(34, 197, 94, 0.18); color: var(--good); }
+    .badge.warn { background: rgba(245, 158, 11, 0.18); color: var(--warn); }
+    .badge.bad { background: rgba(239, 68, 68, 0.18); color: var(--bad); }
+    .charts {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 16px;
+    }
+    .chart-box {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      height: 280px;
+      position: relative;
+    }
+    .chart-title {
+      font-size: 0.95rem;
+      font-weight: 600;
+      margin-bottom: 8px;
+      color: var(--muted);
+    }
+    .canvas-wrap { height: 220px; width: 100%; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>SwitchBot CO₂ 溫濕度監測</h1>
+      <div class="meta" id="last-updated">載入中...</div>
+    </div>
+    <div class="controls" id="range-buttons">
+      <button data-hours="1">1 小時</button>
+      <button data-hours="6">6 小時</button>
+      <button data-hours="24" class="active">24 小時</button>
+      <button data-hours="168">7 天</button>
+      <button data-hours="720">30 天</button>
+      <button data-hours="0">全部</button>
+    </div>
+  </header>
+
+  <section class="cards">
+    <div class="card">
+      <div class="card-label">二氧化碳 (CO₂)</div>
+      <div class="card-value"><span id="val-co2">--</span><span class="card-unit">ppm</span></div>
+      <span class="badge" id="co2-badge">--</span>
+    </div>
+    <div class="card">
+      <div class="card-label">溫度</div>
+      <div class="card-value"><span id="val-temp">--</span><span class="card-unit">°C</span></div>
+    </div>
+    <div class="card">
+      <div class="card-label">相對濕度</div>
+      <div class="card-value"><span id="val-hum">--</span><span class="card-unit">%</span></div>
+    </div>
+    <div class="card">
+      <div class="card-label">裝置電量</div>
+      <div class="card-value"><span id="val-bat">--</span><span class="card-unit">%</span></div>
+    </div>
+  </section>
+
+  <section class="charts">
+    <div class="chart-box">
+      <div class="chart-title">CO₂ 濃度趨勢 (ppm)</div>
+      <div class="canvas-wrap"><canvas id="chart-co2"></canvas></div>
+    </div>
+    <div class="chart-box">
+      <div class="chart-title">溫度趨勢 (°C)</div>
+      <div class="canvas-wrap"><canvas id="chart-temp"></canvas></div>
+    </div>
+    <div class="chart-box">
+      <div class="chart-title">濕度趨勢 (%)</div>
+      <div class="canvas-wrap"><canvas id="chart-hum"></canvas></div>
+    </div>
+  </section>
+
+  <script>
+    let currentHours = 24;
+    const charts = {};
+
+    function formatLabel(isoStr) {
+      const d = new Date(isoStr);
+      if (currentHours > 24 || currentHours === 0) {
+        return d.toLocaleString("zh-TW", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
+      }
+      return d.toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hour12: false });
+    }
+
+    function makeChart(canvasId, label, color, fillColor) {
+      const ctx = document.getElementById(canvasId).getContext("2d");
+      return new Chart(ctx, {
+        type: "line",
+        data: {
+          labels: [],
+          datasets: [{
+            label,
+            data: [],
+            borderColor: color,
+            backgroundColor: fillColor,
+            borderWidth: 2,
+            pointRadius: 1.5,
+            tension: 0.25,
+            fill: true
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { color: "#94a3b8", maxTicksLimit: 8 }, grid: { color: "rgba(148,163,184,0.1)" } },
+            y: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.1)" } }
+          }
+        }
+      });
+    }
+
+    function updateCo2Badge(ppm) {
+      const badge = document.getElementById("co2-badge");
+      if (ppm == null) {
+        badge.textContent = "--";
+        badge.className = "badge";
+      } else if (ppm < 800) {
+        badge.textContent = "空氣良好";
+        badge.className = "badge good";
+      } else if (ppm < 1000) {
+        badge.textContent = "建議通風";
+        badge.className = "badge warn";
+      } else {
+        badge.textContent = "濃度偏高";
+        badge.className = "badge bad";
+      }
+    }
+
+    async function refreshData() {
+      try {
+        const [latestRes, seriesRes] = await Promise.all([
+          fetch("/api/latest"),
+          fetch(`/api/readings?hours=${currentHours}`)
+        ]);
+        const { latest } = await latestRes.json();
+        const { readings } = await seriesRes.json();
+
+        if (latest) {
+          document.getElementById("val-co2").textContent = latest.co2_ppm ?? "--";
+          document.getElementById("val-temp").textContent = latest.temperature_c ?? "--";
+          document.getElementById("val-hum").textContent = latest.humidity_pct ?? "--";
+          document.getElementById("val-bat").textContent = latest.battery_pct ?? "--";
+          updateCo2Badge(latest.co2_ppm);
+          document.getElementById("last-updated").textContent =
+            `最後更新：${new Date(latest.timestamp).toLocaleString("zh-TW", { hour12: false })}（裝置 ${latest.mac}，共 ${readings.length} 筆資料）`;
+        } else {
+          document.getElementById("last-updated").textContent = "尚無資料，等待收集器寫入中...";
+        }
+
+        const labels = readings.map(r => formatLabel(r.timestamp));
+        charts.co2.data.labels = labels;
+        charts.co2.data.datasets[0].data = readings.map(r => r.co2_ppm);
+        charts.co2.update("none");
+
+        charts.temp.data.labels = labels;
+        charts.temp.data.datasets[0].data = readings.map(r => r.temperature_c);
+        charts.temp.update("none");
+
+        charts.hum.data.labels = labels;
+        charts.hum.data.datasets[0].data = readings.map(r => r.humidity_pct);
+        charts.hum.update("none");
+      } catch (err) {
+        console.error("Failed to fetch readings:", err);
+      }
+    }
+
+    document.getElementById("range-buttons").addEventListener("click", (e) => {
+      if (e.target.tagName !== "BUTTON") return;
+      document.querySelectorAll("#range-buttons button").forEach(b => b.classList.remove("active"));
+      e.target.classList.add("active");
+      currentHours = Number(e.target.dataset.hours);
+      refreshData();
+    });
+
+    charts.co2 = makeChart("chart-co2", "CO2 (ppm)", "#38bdf8", "rgba(56, 189, 248, 0.14)");
+    charts.temp = makeChart("chart-temp", "溫度 (°C)", "#f97316", "rgba(249, 115, 22, 0.14)");
+    charts.hum = makeChart("chart-hum", "濕度 (%)", "#22c55e", "rgba(34, 197, 94, 0.14)");
+
+    refreshData();
+    setInterval(refreshData, 60000);
+  </script>
+</body>
+</html>
