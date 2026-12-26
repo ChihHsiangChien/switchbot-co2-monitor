@@ -175,6 +175,10 @@
         <input type="checkbox" id="toggle-band" checked />
         顯示極值範圍 (Min–Max)
       </label>
+      <label class="toggle" id="y-toggle-wrap">
+        <input type="checkbox" id="toggle-fixed-y" />
+        固定縱座標
+      </label>
     </div>
   </div>
 
@@ -250,10 +254,37 @@
     let customEnd = null;
     let currentView = "trend";
     let showBand = true;
+    let fixedY = false;
     let cachedReadings = [];
     let cachedSummary = null;
     let isSyncingZoom = false;
+    let isLoadingMorePast = false;
+    let hasMorePast = true;
     const charts = {};
+
+    const FIXED_Y_BOUNDS = {
+      "chart-co2": { min: 350, max: 2500 },
+      "chart-temp": { min: 10, max: 35 },
+      "chart-hum": { min: 20, max: 90 }
+    };
+
+    function applyYAxisMode() {
+      [
+        ["chart-co2", charts.co2],
+        ["chart-temp", charts.temp],
+        ["chart-hum", charts.hum]
+      ].forEach(([id, chart]) => {
+        if (!chart) return;
+        if (fixedY) {
+          chart.options.scales.y.min = FIXED_Y_BOUNDS[id].min;
+          chart.options.scales.y.max = FIXED_Y_BOUNDS[id].max;
+        } else {
+          delete chart.options.scales.y.min;
+          delete chart.options.scales.y.max;
+        }
+        chart.update("none");
+      });
+    }
 
     function getBufferHours(viewHours) {
       if (viewHours === 0 || viewHours >= 168) return 0; // load full history for 7d, 30d, All
@@ -287,6 +318,48 @@
         }
       });
       isSyncingZoom = false;
+      maybeLoadMorePast(min, max);
+    }
+
+    async function maybeLoadMorePast(currentMin, currentMax) {
+      if (isLoadingMorePast || !hasMorePast || !cachedReadings.length) return;
+      if (bufferHours === 0 || customStart || customEnd) return;
+      if (currentMin > 20) return;
+
+      isLoadingMorePast = true;
+      try {
+        const earliestEpoch = cachedReadings[0].ts_epoch;
+        const chunkHours = Math.max(bufferHours, 168);
+        const endIso = new Date((earliestEpoch - 1) * 1000).toISOString();
+        const startIso = new Date((earliestEpoch - chunkHours * 3600) * 1000).toISOString();
+
+        const res = await fetch(
+          `/api/readings?start=${encodeURIComponent(startIso)}&end=${encodeURIComponent(endIso)}&max_points=1000`
+        );
+        const { readings } = await res.json();
+        const older = (readings || []).filter((r) => r.ts_epoch < earliestEpoch);
+
+        if (!older.length) {
+          hasMorePast = false;
+          return;
+        }
+
+        const shift = older.length;
+        cachedReadings = older.concat(cachedReadings);
+        updateTrendDatasets();
+
+        const newMin = Math.max(0, currentMin + shift);
+        const newMax = Math.min(cachedReadings.length - 1, currentMax + shift);
+        isSyncingZoom = true;
+        [charts.co2, charts.temp, charts.hum].forEach((c) => {
+          if (c) c.zoomScale("x", { min: newMin, max: newMax }, "none");
+        });
+        isSyncingZoom = false;
+      } catch (err) {
+        console.error("Failed to load earlier history:", err);
+      } finally {
+        isLoadingMorePast = false;
+      }
     }
 
     function formatLabel(isoStr) {
@@ -430,7 +503,7 @@
       }
     }
 
-    function renderTrend() {
+    function updateTrendDatasets() {
       const readings = cachedReadings;
       const labels = readings.map(r => formatLabel(r.timestamp));
       const dense = readings.length > 60;
@@ -448,7 +521,10 @@
       updateOne(charts.co2, "co2_ppm", "co2_min", "co2_max");
       updateOne(charts.temp, "temperature_c", "temperature_min", "temperature_max");
       updateOne(charts.hum, "humidity_pct", "humidity_min", "humidity_max");
+    }
 
+    function renderTrend() {
+      updateTrendDatasets();
       applyInitialViewport(charts.co2);
       applyInitialViewport(charts.temp);
       applyInitialViewport(charts.hum);
@@ -508,6 +584,7 @@
         const { readings } = await seriesRes.json();
         cachedSummary = await summaryRes.json();
         cachedReadings = readings;
+        hasMorePast = bufferHours !== 0;
 
         const s = cachedSummary.summary || {};
         if (latest) {
@@ -593,11 +670,17 @@
       document.getElementById("view-hourly").classList.toggle("hidden", currentView !== "hourly");
       document.getElementById("view-breakdown").classList.toggle("hidden", currentView !== "breakdown");
       document.getElementById("band-toggle-wrap").classList.toggle("hidden", currentView !== "trend");
+      document.getElementById("y-toggle-wrap").classList.toggle("hidden", currentView !== "trend");
     });
 
     document.getElementById("toggle-band").addEventListener("change", (e) => {
       showBand = e.target.checked;
-      renderTrend();
+      updateTrendDatasets();
+    });
+
+    document.getElementById("toggle-fixed-y").addEventListener("change", (e) => {
+      fixedY = e.target.checked;
+      applyYAxisMode();
     });
 
     charts.co2 = makeTrendChart("chart-co2", "CO2 (ppm)", "#38bdf8", "rgba(56, 189, 248, 0.16)");
