@@ -65,7 +65,7 @@ def insert_readings(rows: list[dict[str, Any]], db_path: Path = DEFAULT_DB_PATH)
 
 def query_readings(
     hours: float | None = 24.0,
-    max_points: int = 1000,
+    max_points: int = 300,
     db_path: Path = DEFAULT_DB_PATH,
 ) -> list[dict[str, Any]]:
     """Query readings from the last `hours` hours (or all if hours is None), downsampling if needed."""
@@ -97,8 +97,14 @@ def query_readings(
                     MAX(mac) AS mac,
                     MAX(model) AS model,
                     ROUND(AVG(temperature_c), 1) AS temperature_c,
+                    ROUND(MIN(temperature_c), 1) AS temperature_min,
+                    ROUND(MAX(temperature_c), 1) AS temperature_max,
                     CAST(ROUND(AVG(humidity_pct)) AS INTEGER) AS humidity_pct,
+                    MIN(humidity_pct) AS humidity_min,
+                    MAX(humidity_pct) AS humidity_max,
                     CAST(ROUND(AVG(co2_ppm)) AS INTEGER) AS co2_ppm,
+                    MIN(co2_ppm) AS co2_min,
+                    MAX(co2_ppm) AS co2_max,
                     CAST(ROUND(AVG(battery_pct)) AS INTEGER) AS battery_pct
                 FROM readings
                 {where_clause}
@@ -111,7 +117,10 @@ def query_readings(
             cur = conn.execute(
                 f"""
                 SELECT timestamp, ts_epoch, mac, model,
-                       temperature_c, humidity_pct, co2_ppm, battery_pct
+                       temperature_c, temperature_c AS temperature_min, temperature_c AS temperature_max,
+                       humidity_pct, humidity_pct AS humidity_min, humidity_pct AS humidity_max,
+                       co2_ppm, co2_ppm AS co2_min, co2_ppm AS co2_max,
+                       battery_pct
                 FROM readings
                 {where_clause}
                 ORDER BY ts_epoch ASC
@@ -119,6 +128,61 @@ def query_readings(
                 params,
             )
         return [dict(row) for row in cur.fetchall()]
+
+
+def query_summary(hours: float | None = 24.0, db_path: Path = DEFAULT_DB_PATH) -> dict[str, Any]:
+    """Compute overall min/avg/max, CO2 quality distribution, and 24-hour averages."""
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        if hours is not None and hours > 0:
+            since_epoch = int((datetime.now().astimezone() - timedelta(hours=hours)).timestamp())
+            where_clause = "WHERE ts_epoch >= ?"
+            params: tuple[Any, ...] = (since_epoch,)
+        else:
+            where_clause = ""
+            params = ()
+
+        summary_row = conn.execute(
+            f"""
+            SELECT
+                COUNT(*) AS count,
+                MIN(co2_ppm) AS co2_min,
+                ROUND(AVG(co2_ppm), 1) AS co2_avg,
+                MAX(co2_ppm) AS co2_max,
+                ROUND(MIN(temperature_c), 1) AS temp_min,
+                ROUND(AVG(temperature_c), 1) AS temp_avg,
+                ROUND(MAX(temperature_c), 1) AS temp_max,
+                MIN(humidity_pct) AS hum_min,
+                ROUND(AVG(humidity_pct), 1) AS hum_avg,
+                MAX(humidity_pct) AS hum_max,
+                SUM(CASE WHEN co2_ppm < 800 THEN 1 ELSE 0 END) AS co2_good,
+                SUM(CASE WHEN co2_ppm >= 800 AND co2_ppm < 1000 THEN 1 ELSE 0 END) AS co2_warn,
+                SUM(CASE WHEN co2_ppm >= 1000 THEN 1 ELSE 0 END) AS co2_bad
+            FROM readings
+            {where_clause}
+            """,
+            params,
+        ).fetchone()
+
+        hourly_rows = conn.execute(
+            f"""
+            SELECT
+                CAST(strftime('%H', datetime(ts_epoch, 'unixepoch', 'localtime')) AS INTEGER) AS hour,
+                ROUND(AVG(co2_ppm), 1) AS co2_avg,
+                ROUND(AVG(temperature_c), 1) AS temp_avg,
+                ROUND(AVG(humidity_pct), 1) AS hum_avg
+            FROM readings
+            {where_clause}
+            GROUP BY hour
+            ORDER BY hour ASC
+            """,
+            params,
+        ).fetchall()
+
+        return {
+            "summary": dict(summary_row) if summary_row else {},
+            "hourly": [dict(r) for r in hourly_rows],
+        }
 
 
 def get_latest_reading(db_path: Path = DEFAULT_DB_PATH) -> dict[str, Any] | None:

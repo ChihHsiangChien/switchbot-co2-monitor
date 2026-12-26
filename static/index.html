@@ -23,7 +23,7 @@
       background: var(--bg);
       color: var(--text);
       padding: 20px;
-      max-width: 1100px;
+      max-width: 1120px;
       margin: 0 auto;
     }
     header {
@@ -32,11 +32,19 @@
       justify-content: space-between;
       align-items: center;
       gap: 12px;
-      margin-bottom: 20px;
+      margin-bottom: 16px;
     }
     h1 { font-size: 1.4rem; font-weight: 600; }
     .meta { color: var(--muted); font-size: 0.85rem; margin-top: 4px; }
-    .controls { display: flex; gap: 8px; flex-wrap: wrap; }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .controls { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
     button {
       background: var(--card);
       color: var(--text);
@@ -49,6 +57,18 @@
     }
     button:hover { border-color: var(--accent); }
     button.active { background: var(--accent); color: #0f172a; border-color: var(--accent); font-weight: 600; }
+    label.toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.85rem;
+      color: var(--muted);
+      cursor: pointer;
+      padding: 5px 10px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
     .cards {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -64,6 +84,7 @@
     .card-label { color: var(--muted); font-size: 0.85rem; margin-bottom: 6px; }
     .card-value { font-size: 1.9rem; font-weight: 700; display: flex; align-items: baseline; gap: 6px; }
     .card-unit { font-size: 0.95rem; color: var(--muted); font-weight: 400; }
+    .card-sub { color: var(--muted); font-size: 0.78rem; margin-top: 8px; }
     .badge {
       display: inline-block;
       font-size: 0.75rem;
@@ -85,7 +106,7 @@
       border: 1px solid var(--border);
       border-radius: 12px;
       padding: 16px;
-      height: 280px;
+      height: 290px;
       position: relative;
     }
     .chart-title {
@@ -94,7 +115,13 @@
       margin-bottom: 8px;
       color: var(--muted);
     }
-    .canvas-wrap { height: 220px; width: 100%; }
+    .canvas-wrap { height: 230px; width: 100%; }
+    .hidden { display: none !important; }
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 16px;
+    }
   </style>
 </head>
 <body>
@@ -113,27 +140,44 @@
     </div>
   </header>
 
+  <div class="toolbar">
+    <div class="controls" id="view-buttons">
+      <button data-view="trend" class="active">趨勢折線圖</button>
+      <button data-view="hourly">24 小時作息分佈</button>
+      <button data-view="breakdown">空氣品質佔比</button>
+    </div>
+    <label class="toggle" id="band-toggle-wrap">
+      <input type="checkbox" id="toggle-band" checked />
+      顯示極值範圍 (Min–Max)
+    </label>
+  </div>
+
   <section class="cards">
     <div class="card">
       <div class="card-label">二氧化碳 (CO₂)</div>
       <div class="card-value"><span id="val-co2">--</span><span class="card-unit">ppm</span></div>
       <span class="badge" id="co2-badge">--</span>
+      <div class="card-sub" id="sub-co2">--</div>
     </div>
     <div class="card">
       <div class="card-label">溫度</div>
       <div class="card-value"><span id="val-temp">--</span><span class="card-unit">°C</span></div>
+      <div class="card-sub" id="sub-temp">--</div>
     </div>
     <div class="card">
       <div class="card-label">相對濕度</div>
       <div class="card-value"><span id="val-hum">--</span><span class="card-unit">%</span></div>
+      <div class="card-sub" id="sub-hum">--</div>
     </div>
     <div class="card">
       <div class="card-label">裝置電量</div>
       <div class="card-value"><span id="val-bat">--</span><span class="card-unit">%</span></div>
+      <div class="card-sub" id="sub-count">--</div>
     </div>
   </section>
 
-  <section class="charts">
+  <!-- View 1: Time-series trend charts -->
+  <section class="charts" id="view-trend">
     <div class="chart-box">
       <div class="chart-title">CO₂ 濃度趨勢 (ppm)</div>
       <div class="canvas-wrap"><canvas id="chart-co2"></canvas></div>
@@ -148,8 +192,36 @@
     </div>
   </section>
 
+  <!-- View 2: 24-hour pattern bar charts -->
+  <section class="charts hidden" id="view-hourly">
+    <div class="chart-box">
+      <div class="chart-title">各時段平均 CO₂ 濃度 (00:00–23:00)</div>
+      <div class="canvas-wrap"><canvas id="chart-hourly-co2"></canvas></div>
+    </div>
+    <div class="chart-box">
+      <div class="chart-title">各時段平均溫度 (°C)</div>
+      <div class="canvas-wrap"><canvas id="chart-hourly-temp"></canvas></div>
+    </div>
+    <div class="chart-box">
+      <div class="chart-title">各時段平均濕度 (%)</div>
+      <div class="canvas-wrap"><canvas id="chart-hourly-hum"></canvas></div>
+    </div>
+  </section>
+
+  <!-- View 3: CO2 quality breakdown -->
+  <section class="summary-grid hidden" id="view-breakdown">
+    <div class="chart-box" style="height: 340px;">
+      <div class="chart-title">CO₂ 空氣品質時間佔比</div>
+      <div class="canvas-wrap" style="height: 270px;"><canvas id="chart-doughnut"></canvas></div>
+    </div>
+  </section>
+
   <script>
     let currentHours = 24;
+    let currentView = "trend";
+    let showBand = true;
+    let cachedReadings = [];
+    let cachedSummary = null;
     const charts = {};
 
     function formatLabel(isoStr) {
@@ -160,31 +232,100 @@
       return d.toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hour12: false });
     }
 
-    function makeChart(canvasId, label, color, fillColor) {
+    function makeTrendChart(canvasId, label, color, bandColor) {
       const ctx = document.getElementById(canvasId).getContext("2d");
       return new Chart(ctx, {
         type: "line",
         data: {
           labels: [],
-          datasets: [{
-            label,
-            data: [],
-            borderColor: color,
-            backgroundColor: fillColor,
-            borderWidth: 2,
-            pointRadius: 1.5,
-            tension: 0.25,
-            fill: true
-          }]
+          datasets: [
+            {
+              label: `${label} 最高`,
+              data: [],
+              borderColor: "transparent",
+              backgroundColor: bandColor,
+              pointRadius: 0,
+              fill: "+1",
+              tension: 0.25
+            },
+            {
+              label: `${label} 最低`,
+              data: [],
+              borderColor: "transparent",
+              backgroundColor: "transparent",
+              pointRadius: 0,
+              fill: false,
+              tension: 0.25
+            },
+            {
+              label,
+              data: [],
+              borderColor: color,
+              borderWidth: 1.75,
+              pointRadius: 0,
+              pointHoverRadius: 4,
+              pointHitRadius: 10,
+              tension: 0.25,
+              fill: false
+            }
+          ]
         },
         options: {
           responsive: true,
           maintainAspectRatio: false,
           interaction: { mode: "index", intersect: false },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              filter: (item) => item.datasetIndex === 2 || showBand
+            }
+          },
+          scales: {
+            x: { ticks: { color: "#94a3b8", maxTicksLimit: 8 }, grid: { color: "rgba(148,163,184,0.08)" } },
+            y: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.08)" } }
+          }
+        }
+      });
+    }
+
+    function makeBarChart(canvasId, label, color) {
+      const ctx = document.getElementById(canvasId).getContext("2d");
+      return new Chart(ctx, {
+        type: "bar",
+        data: {
+          labels: [],
+          datasets: [{ label, data: [], backgroundColor: color, borderRadius: 4 }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
           plugins: { legend: { display: false } },
           scales: {
-            x: { ticks: { color: "#94a3b8", maxTicksLimit: 8 }, grid: { color: "rgba(148,163,184,0.1)" } },
-            y: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.1)" } }
+            x: { ticks: { color: "#94a3b8" }, grid: { display: false } },
+            y: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.08)" } }
+          }
+        }
+      });
+    }
+
+    function makeDoughnutChart() {
+      const ctx = document.getElementById("chart-doughnut").getContext("2d");
+      return new Chart(ctx, {
+        type: "doughnut",
+        data: {
+          labels: ["良好 (<800 ppm)", "建議通風 (800–999 ppm)", "偏高 (≥1000 ppm)"],
+          datasets: [{
+            data: [0, 0, 0],
+            backgroundColor: ["#22c55e", "#f59e0b", "#ef4444"],
+            borderColor: "#1e293b",
+            borderWidth: 2
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { position: "bottom", labels: { color: "#f1f5f9", padding: 16 } }
           }
         }
       });
@@ -207,15 +348,64 @@
       }
     }
 
+    function renderTrend() {
+      const readings = cachedReadings;
+      const labels = readings.map(r => formatLabel(r.timestamp));
+      const dense = readings.length > 60;
+      const ptRadius = dense ? 0 : 2.5;
+
+      const updateOne = (chart, valKey, minKey, maxKey) => {
+        chart.data.labels = labels;
+        chart.data.datasets[0].data = showBand ? readings.map(r => r[maxKey]) : [];
+        chart.data.datasets[1].data = showBand ? readings.map(r => r[minKey]) : [];
+        chart.data.datasets[2].data = readings.map(r => r[valKey]);
+        chart.data.datasets[2].pointRadius = ptRadius;
+        chart.update("none");
+      };
+
+      updateOne(charts.co2, "co2_ppm", "co2_min", "co2_max");
+      updateOne(charts.temp, "temperature_c", "temperature_min", "temperature_max");
+      updateOne(charts.hum, "humidity_pct", "humidity_min", "humidity_max");
+    }
+
+    function renderHourly() {
+      if (!cachedSummary) return;
+      const hourly = cachedSummary.hourly || [];
+      const labels = hourly.map(h => `${String(h.hour).padStart(2, "0")}:00`);
+
+      charts.hourlyCo2.data.labels = labels;
+      charts.hourlyCo2.data.datasets[0].data = hourly.map(h => h.co2_avg);
+      charts.hourlyCo2.update("none");
+
+      charts.hourlyTemp.data.labels = labels;
+      charts.hourlyTemp.data.datasets[0].data = hourly.map(h => h.temp_avg);
+      charts.hourlyTemp.update("none");
+
+      charts.hourlyHum.data.labels = labels;
+      charts.hourlyHum.data.datasets[0].data = hourly.map(h => h.hum_avg);
+      charts.hourlyHum.update("none");
+    }
+
+    function renderBreakdown() {
+      if (!cachedSummary || !cachedSummary.summary) return;
+      const s = cachedSummary.summary;
+      charts.doughnut.data.datasets[0].data = [s.co2_good || 0, s.co2_warn || 0, s.co2_bad || 0];
+      charts.doughnut.update("none");
+    }
+
     async function refreshData() {
       try {
-        const [latestRes, seriesRes] = await Promise.all([
+        const [latestRes, seriesRes, summaryRes] = await Promise.all([
           fetch("/api/latest"),
-          fetch(`/api/readings?hours=${currentHours}`)
+          fetch(`/api/readings?hours=${currentHours}&max_points=300`),
+          fetch(`/api/summary?hours=${currentHours}`)
         ]);
         const { latest } = await latestRes.json();
         const { readings } = await seriesRes.json();
+        cachedSummary = await summaryRes.json();
+        cachedReadings = readings;
 
+        const s = cachedSummary.summary || {};
         if (latest) {
           document.getElementById("val-co2").textContent = latest.co2_ppm ?? "--";
           document.getElementById("val-temp").textContent = latest.temperature_c ?? "--";
@@ -223,23 +413,19 @@
           document.getElementById("val-bat").textContent = latest.battery_pct ?? "--";
           updateCo2Badge(latest.co2_ppm);
           document.getElementById("last-updated").textContent =
-            `最後更新：${new Date(latest.timestamp).toLocaleString("zh-TW", { hour12: false })}（裝置 ${latest.mac}，共 ${readings.length} 筆資料）`;
+            `最後更新：${new Date(latest.timestamp).toLocaleString("zh-TW", { hour12: false })}（裝置 ${latest.mac}）`;
         } else {
           document.getElementById("last-updated").textContent = "尚無資料，等待收集器寫入中...";
         }
 
-        const labels = readings.map(r => formatLabel(r.timestamp));
-        charts.co2.data.labels = labels;
-        charts.co2.data.datasets[0].data = readings.map(r => r.co2_ppm);
-        charts.co2.update("none");
+        document.getElementById("sub-co2").textContent = s.count ? `區間 低 ${s.co2_min} / 均 ${s.co2_avg} / 高 ${s.co2_max}` : "--";
+        document.getElementById("sub-temp").textContent = s.count ? `區間 低 ${s.temp_min} / 均 ${s.temp_avg} / 高 ${s.temp_max}` : "--";
+        document.getElementById("sub-hum").textContent = s.count ? `區間 低 ${s.hum_min} / 均 ${s.hum_avg} / 高 ${s.hum_max}` : "--";
+        document.getElementById("sub-count").textContent = s.count ? `區間樣本數：${s.count.toLocaleString()} 筆` : "--";
 
-        charts.temp.data.labels = labels;
-        charts.temp.data.datasets[0].data = readings.map(r => r.temperature_c);
-        charts.temp.update("none");
-
-        charts.hum.data.labels = labels;
-        charts.hum.data.datasets[0].data = readings.map(r => r.humidity_pct);
-        charts.hum.update("none");
+        renderTrend();
+        renderHourly();
+        renderBreakdown();
       } catch (err) {
         console.error("Failed to fetch readings:", err);
       }
@@ -253,9 +439,31 @@
       refreshData();
     });
 
-    charts.co2 = makeChart("chart-co2", "CO2 (ppm)", "#38bdf8", "rgba(56, 189, 248, 0.14)");
-    charts.temp = makeChart("chart-temp", "溫度 (°C)", "#f97316", "rgba(249, 115, 22, 0.14)");
-    charts.hum = makeChart("chart-hum", "濕度 (%)", "#22c55e", "rgba(34, 197, 94, 0.14)");
+    document.getElementById("view-buttons").addEventListener("click", (e) => {
+      if (e.target.tagName !== "BUTTON") return;
+      document.querySelectorAll("#view-buttons button").forEach(b => b.classList.remove("active"));
+      e.target.classList.add("active");
+      currentView = e.target.dataset.view;
+
+      document.getElementById("view-trend").classList.toggle("hidden", currentView !== "trend");
+      document.getElementById("view-hourly").classList.toggle("hidden", currentView !== "hourly");
+      document.getElementById("view-breakdown").classList.toggle("hidden", currentView !== "breakdown");
+      document.getElementById("band-toggle-wrap").classList.toggle("hidden", currentView !== "trend");
+    });
+
+    document.getElementById("toggle-band").addEventListener("change", (e) => {
+      showBand = e.target.checked;
+      renderTrend();
+    });
+
+    charts.co2 = makeTrendChart("chart-co2", "CO2 (ppm)", "#38bdf8", "rgba(56, 189, 248, 0.16)");
+    charts.temp = makeTrendChart("chart-temp", "溫度 (°C)", "#f97316", "rgba(249, 115, 22, 0.16)");
+    charts.hum = makeTrendChart("chart-hum", "濕度 (%)", "#22c55e", "rgba(34, 197, 94, 0.16)");
+
+    charts.hourlyCo2 = makeBarChart("chart-hourly-co2", "平均 CO2 (ppm)", "rgba(56, 189, 248, 0.75)");
+    charts.hourlyTemp = makeBarChart("chart-hourly-temp", "平均溫度 (°C)", "rgba(249, 115, 22, 0.75)");
+    charts.hourlyHum = makeBarChart("chart-hourly-hum", "平均濕度 (%)", "rgba(34, 197, 94, 0.75)");
+    charts.doughnut = makeDoughnutChart();
 
     refreshData();
     setInterval(refreshData, 60000);
