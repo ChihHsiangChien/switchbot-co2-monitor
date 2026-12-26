@@ -194,6 +194,10 @@
         <input type="checkbox" id="toggle-fixed-y" />
         固定縱座標
       </label>
+      <label class="toggle" id="tooltip-toggle-wrap">
+        <input type="checkbox" id="toggle-tooltip" />
+        顯示懸浮數值
+      </label>
     </div>
   </div>
 
@@ -292,6 +296,7 @@
     let currentView = "trend";
     let showBand = true;
     let fixedY = false;
+    let showTooltip = false;
     let cachedReadings = [];
     let cachedSummary = null;
     let isSyncingZoom = false;
@@ -525,7 +530,7 @@
               borderColor: color,
               borderWidth: 1.75,
               pointRadius: 0,
-              pointHoverRadius: 4,
+              pointHoverRadius: 0,
               pointHitRadius: 10,
               tension: 0.2,
               fill: false
@@ -540,6 +545,7 @@
           plugins: {
             legend: { display: false },
             tooltip: {
+              enabled: false,
               filter: (item) => item.datasetIndex === 2 || showBand,
               callbacks: {
                 title: (items) => {
@@ -821,6 +827,7 @@
       document.getElementById("view-breakdown").classList.toggle("hidden", currentView !== "breakdown");
       document.getElementById("band-toggle-wrap").classList.toggle("hidden", currentView !== "trend");
       document.getElementById("y-toggle-wrap").classList.toggle("hidden", currentView !== "trend");
+      document.getElementById("tooltip-toggle-wrap").classList.toggle("hidden", currentView !== "trend");
       document.getElementById("y-range-bar").classList.toggle("hidden", currentView !== "trend" || !fixedY);
     });
 
@@ -833,6 +840,16 @@
       fixedY = e.target.checked;
       document.getElementById("y-range-bar").classList.toggle("hidden", !fixedY);
       applyYAxisMode();
+    });
+
+    document.getElementById("toggle-tooltip").addEventListener("change", (e) => {
+      showTooltip = e.target.checked;
+      [charts.co2, charts.temp, charts.hum].forEach((c) => {
+        if (!c) return;
+        c.options.plugins.tooltip.enabled = showTooltip;
+        c.data.datasets[2].pointHoverRadius = showTooltip ? 4 : 0;
+        c.update("none");
+      });
     });
 
     document.getElementById("apply-y-range").addEventListener("click", () => {
