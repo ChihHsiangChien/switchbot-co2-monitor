@@ -375,13 +375,11 @@
         chart.resetZoom("none");
         return;
       }
-      const endEpoch = cachedReadings[cachedReadings.length - 1].ts_epoch;
-      const startEpoch = endEpoch - currentHours * 3600;
-      let startIdx = cachedReadings.findIndex((r) => r.ts_epoch >= startEpoch);
-      if (startIdx < 0) startIdx = 0;
-      const endIdx = cachedReadings.length - 1;
-      if (startIdx < endIdx) {
-        chart.zoomScale("x", { min: startIdx, max: endIdx }, "none");
+      const firstMs = cachedReadings[0].ts_epoch * 1000;
+      const endMs = cachedReadings[cachedReadings.length - 1].ts_epoch * 1000;
+      const startMs = Math.max(firstMs, endMs - currentHours * 3600 * 1000);
+      if (startMs < endMs) {
+        chart.zoomScale("x", { min: startMs, max: endMs }, "none");
       }
     }
 
@@ -398,10 +396,12 @@
       maybeLoadMorePast(min, max);
     }
 
-    async function maybeLoadMorePast(currentMin, currentMax) {
+    async function maybeLoadMorePast(currentMinMs, currentMaxMs) {
       if (isLoadingMorePast || !hasMorePast || !cachedReadings.length) return;
       if (bufferHours === 0 || customStart || customEnd) return;
-      if (currentMin > 20) return;
+      const earliestMs = cachedReadings[0].ts_epoch * 1000;
+      const viewSpan = Math.max(3600000, currentMaxMs - currentMinMs);
+      if (currentMinMs > earliestMs + viewSpan * 0.2) return;
 
       isLoadingMorePast = true;
       try {
@@ -421,15 +421,12 @@
           return;
         }
 
-        const shift = older.length;
         cachedReadings = older.concat(cachedReadings);
         updateTrendDatasets();
 
-        const newMin = Math.max(0, currentMin + shift);
-        const newMax = Math.min(cachedReadings.length - 1, currentMax + shift);
         isSyncingZoom = true;
         [charts.co2, charts.temp, charts.hum].forEach((c) => {
-          if (c) c.zoomScale("x", { min: newMin, max: newMax }, "none");
+          if (c) c.zoomScale("x", { min: currentMinMs, max: currentMaxMs }, "none");
         });
         isSyncingZoom = false;
       } catch (err) {
@@ -447,12 +444,62 @@
       return d.toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hour12: false });
     }
 
+    function buildAlignedTimeTicks(minMs, maxMs) {
+      const spanHours = (maxMs - minMs) / 3600000;
+      let stepMinutes;
+      if (spanHours <= 3) stepMinutes = 30;
+      else if (spanHours <= 10) stepMinutes = 60;
+      else if (spanHours <= 28) stepMinutes = 180;
+      else if (spanHours <= 60) stepMinutes = 360;
+      else if (spanHours <= 120) stepMinutes = 720;
+      else if (spanHours <= 260) stepMinutes = 1440;
+      else if (spanHours <= 720) stepMinutes = 4320;
+      else stepMinutes = 10080;
+
+      const d = new Date(minMs);
+      d.setSeconds(0, 0);
+      if (stepMinutes >= 720) {
+        d.setHours(0, 0, 0, 0);
+      } else {
+        d.setMinutes(0, 0, 0);
+        const stepHours = stepMinutes / 60;
+        if (stepHours >= 1) {
+          d.setHours(Math.floor(d.getHours() / stepHours) * stepHours);
+        }
+      }
+
+      const ticks = [];
+      let cur = d.getTime();
+      const stepMs = stepMinutes * 60000;
+      while (cur < minMs) cur += stepMs;
+      while (cur <= maxMs && ticks.length < 30) {
+        ticks.push({ value: cur });
+        cur += stepMs;
+      }
+      return ticks;
+    }
+
+    function formatAlignedTick(ms, minMs, maxMs) {
+      const d = new Date(ms);
+      const spanHours = (maxMs - minMs) / 3600000;
+      const hh = String(d.getHours()).padStart(2, "0");
+      const mm = String(d.getMinutes()).padStart(2, "0");
+      const mo = String(d.getMonth() + 1).padStart(2, "0");
+      const da = String(d.getDate()).padStart(2, "0");
+      if (spanHours >= 120 && d.getHours() === 0 && d.getMinutes() === 0) {
+        return `${mo}/${da}`;
+      }
+      if (d.getHours() === 0 && d.getMinutes() === 0) {
+        return `${mo}/${da} 00:00`;
+      }
+      return `${hh}:${mm}`;
+    }
+
     function makeTrendChart(canvasId, label, color, bandColor) {
       const ctx = document.getElementById(canvasId).getContext("2d");
       return new Chart(ctx, {
         type: "line",
         data: {
-          labels: [],
           datasets: [
             {
               label: `${label} 最高`,
@@ -461,7 +508,7 @@
               backgroundColor: bandColor,
               pointRadius: 0,
               fill: "+1",
-              tension: 0.25
+              tension: 0.2
             },
             {
               label: `${label} 最低`,
@@ -470,7 +517,7 @@
               backgroundColor: "transparent",
               pointRadius: 0,
               fill: false,
-              tension: 0.25
+              tension: 0.2
             },
             {
               label,
@@ -480,7 +527,7 @@
               pointRadius: 0,
               pointHoverRadius: 4,
               pointHitRadius: 10,
-              tension: 0.25,
+              tension: 0.2,
               fill: false
             }
           ]
@@ -488,11 +535,18 @@
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          interaction: { mode: "index", intersect: false },
+          parsing: false,
+          interaction: { mode: "nearest", axis: "x", intersect: false },
           plugins: {
             legend: { display: false },
             tooltip: {
-              filter: (item) => item.datasetIndex === 2 || showBand
+              filter: (item) => item.datasetIndex === 2 || showBand,
+              callbacks: {
+                title: (items) => {
+                  if (!items.length) return "";
+                  return new Date(items[0].parsed.x).toLocaleString("zh-TW", { hour12: false });
+                }
+              }
             },
             zoom: {
               limits: {
@@ -513,7 +567,24 @@
             }
           },
           scales: {
-            x: { ticks: { color: "#94a3b8", maxTicksLimit: 8 }, grid: { color: "rgba(148,163,184,0.08)" } },
+            x: {
+              type: "linear",
+              afterBuildTicks: (axis) => {
+                if (Number.isFinite(axis.min) && Number.isFinite(axis.max) && axis.max > axis.min) {
+                  axis.ticks = buildAlignedTimeTicks(axis.min, axis.max);
+                }
+              },
+              ticks: {
+                color: "#94a3b8",
+                maxRotation: 0,
+                autoSkip: false,
+                callback: (val, _idx, ticks) => {
+                  if (!ticks.length) return "";
+                  return formatAlignedTick(val, ticks[0].value, ticks[ticks.length - 1].value);
+                }
+              },
+              grid: { color: "rgba(148,163,184,0.12)" }
+            },
             y: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.08)" } }
           }
         }
@@ -582,15 +653,17 @@
 
     function updateTrendDatasets() {
       const readings = cachedReadings;
-      const labels = readings.map(r => formatLabel(r.timestamp));
       const dense = readings.length > 60;
       const ptRadius = dense ? 0 : 2.5;
 
       const updateOne = (chart, valKey, minKey, maxKey) => {
-        chart.data.labels = labels;
-        chart.data.datasets[0].data = showBand ? readings.map(r => r[maxKey]) : [];
-        chart.data.datasets[1].data = showBand ? readings.map(r => r[minKey]) : [];
-        chart.data.datasets[2].data = readings.map(r => r[valKey]);
+        chart.data.datasets[0].data = showBand
+          ? readings.map(r => ({ x: r.ts_epoch * 1000, y: r[maxKey] }))
+          : [];
+        chart.data.datasets[1].data = showBand
+          ? readings.map(r => ({ x: r.ts_epoch * 1000, y: r[minKey] }))
+          : [];
+        chart.data.datasets[2].data = readings.map(r => ({ x: r.ts_epoch * 1000, y: r[valKey] }));
         chart.data.datasets[2].pointRadius = ptRadius;
         chart.update("none");
       };
