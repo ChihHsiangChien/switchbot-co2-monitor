@@ -71,7 +71,7 @@
       border: 1px solid var(--border);
       border-radius: 8px;
     }
-    input[type="date"] {
+    input[type="date"], input[type="number"] {
       background: var(--card);
       color: var(--text);
       border: 1px solid var(--border);
@@ -80,6 +80,21 @@
       font-size: 0.85rem;
       color-scheme: dark;
     }
+    input[type="number"] { width: 72px; }
+    .y-range-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      margin-bottom: 16px;
+      font-size: 0.84rem;
+      color: var(--muted);
+    }
+    .y-group { display: flex; align-items: center; gap: 6px; }
     .date-range {
       display: flex;
       gap: 6px;
@@ -182,6 +197,28 @@
     </div>
   </div>
 
+  <div class="y-range-bar hidden" id="y-range-bar">
+    <div class="y-group">
+      <span>CO₂ (ppm)：</span>
+      <input type="number" id="y-co2-min" value="350" step="50" />
+      <span>～</span>
+      <input type="number" id="y-co2-max" value="1500" step="50" />
+    </div>
+    <div class="y-group">
+      <span>溫度 (°C)：</span>
+      <input type="number" id="y-temp-min" value="15" step="1" />
+      <span>～</span>
+      <input type="number" id="y-temp-max" value="30" step="1" />
+    </div>
+    <div class="y-group">
+      <span>濕度 (%)：</span>
+      <input type="number" id="y-hum-min" value="30" step="5" />
+      <span>～</span>
+      <input type="number" id="y-hum-max" value="85" step="5" />
+    </div>
+    <button id="apply-y-range">套用 Y 軸範圍</button>
+  </div>
+
   <section class="cards">
     <div class="card">
       <div class="card-label">二氧化碳 (CO₂)</div>
@@ -262,22 +299,62 @@
     let hasMorePast = true;
     const charts = {};
 
-    const FIXED_Y_BOUNDS = {
-      "chart-co2": { min: 350, max: 2500 },
-      "chart-temp": { min: 10, max: 35 },
-      "chart-hum": { min: 20, max: 90 }
+    const DEFAULT_Y_BOUNDS = {
+      "chart-co2": { min: 350, max: 1500 },
+      "chart-temp": { min: 15, max: 30 },
+      "chart-hum": { min: 30, max: 85 }
     };
 
+    function getCustomYBounds() {
+      const num = (id, fallback) => {
+        const v = Number(document.getElementById(id).value);
+        return Number.isFinite(v) ? v : fallback;
+      };
+      return {
+        "chart-co2": { min: num("y-co2-min", 350), max: num("y-co2-max", 1500) },
+        "chart-temp": { min: num("y-temp-min", 15), max: num("y-temp-max", 30) },
+        "chart-hum": { min: num("y-hum-min", 30), max: num("y-hum-max", 85) }
+      };
+    }
+
+    function loadSavedYSettings() {
+      try {
+        const saved = JSON.parse(localStorage.getItem("switchbot_y_bounds") || "null");
+        if (saved) {
+          document.getElementById("y-co2-min").value = saved.co2Min ?? 350;
+          document.getElementById("y-co2-max").value = saved.co2Max ?? 1500;
+          document.getElementById("y-temp-min").value = saved.tempMin ?? 15;
+          document.getElementById("y-temp-max").value = saved.tempMax ?? 30;
+          document.getElementById("y-hum-min").value = saved.humMin ?? 30;
+          document.getElementById("y-hum-max").value = saved.humMax ?? 85;
+        }
+      } catch (_) {}
+    }
+
+    function saveYSettings() {
+      try {
+        localStorage.setItem("switchbot_y_bounds", JSON.stringify({
+          co2Min: Number(document.getElementById("y-co2-min").value),
+          co2Max: Number(document.getElementById("y-co2-max").value),
+          tempMin: Number(document.getElementById("y-temp-min").value),
+          tempMax: Number(document.getElementById("y-temp-max").value),
+          humMin: Number(document.getElementById("y-hum-min").value),
+          humMax: Number(document.getElementById("y-hum-max").value)
+        }));
+      } catch (_) {}
+    }
+
     function applyYAxisMode() {
+      const bounds = getCustomYBounds();
       [
         ["chart-co2", charts.co2],
         ["chart-temp", charts.temp],
         ["chart-hum", charts.hum]
       ].forEach(([id, chart]) => {
         if (!chart) return;
-        if (fixedY) {
-          chart.options.scales.y.min = FIXED_Y_BOUNDS[id].min;
-          chart.options.scales.y.max = FIXED_Y_BOUNDS[id].max;
+        if (fixedY && bounds[id].max > bounds[id].min) {
+          chart.options.scales.y.min = bounds[id].min;
+          chart.options.scales.y.max = bounds[id].max;
         } else {
           delete chart.options.scales.y.min;
           delete chart.options.scales.y.max;
@@ -671,6 +748,7 @@
       document.getElementById("view-breakdown").classList.toggle("hidden", currentView !== "breakdown");
       document.getElementById("band-toggle-wrap").classList.toggle("hidden", currentView !== "trend");
       document.getElementById("y-toggle-wrap").classList.toggle("hidden", currentView !== "trend");
+      document.getElementById("y-range-bar").classList.toggle("hidden", currentView !== "trend" || !fixedY);
     });
 
     document.getElementById("toggle-band").addEventListener("change", (e) => {
@@ -680,8 +758,16 @@
 
     document.getElementById("toggle-fixed-y").addEventListener("change", (e) => {
       fixedY = e.target.checked;
+      document.getElementById("y-range-bar").classList.toggle("hidden", !fixedY);
       applyYAxisMode();
     });
+
+    document.getElementById("apply-y-range").addEventListener("click", () => {
+      saveYSettings();
+      applyYAxisMode();
+    });
+
+    loadSavedYSettings();
 
     charts.co2 = makeTrendChart("chart-co2", "CO2 (ppm)", "#38bdf8", "rgba(56, 189, 248, 0.16)");
     charts.temp = makeTrendChart("chart-temp", "溫度 (°C)", "#f97316", "rgba(249, 115, 22, 0.16)");
